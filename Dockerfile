@@ -15,108 +15,10 @@ RUN set -eux; \
     done; \
     cp -L "/lib/$M/$LD" "/out$LD_DIR/$LD"
 
-# MasterDnsVPN (MIT), part of the SlipGate tunnels: only its server, built from the pinned release.
-# https://github.com/masterking32/MasterDnsVPN The commit is checked, go.sum checks the modules.
-FROM golang:1.25-alpine AS masterdns
-ARG MASTERDNS_VERSION=v2026.11.18.210322-7198b45
-ARG MASTERDNS_COMMIT=7198b45b86c7def2e226e41bcca3eca8ca2ea502
-RUN set -eux; \
-    apk add --no-cache git; \
-    git clone --depth 1 --branch "$MASTERDNS_VERSION" https://github.com/masterking32/MasterDnsVPN /src; \
-    cd /src; \
-    [ "$(git rev-parse HEAD)" = "$MASTERDNS_COMMIT" ]; \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /masterdnsvpn-server ./cmd/server
-
-# SlipGate (optional, Fly.io only: its DNS tunnels need UDP 53). https://github.com/anonvector/slipgate
-# (AGPL-3.0). Its programs need a Debian userland (slipstream-server: glibc and OpenSSL 3), so it is
-# built as one here and runs chrooted in /opt/slipgate, in the same container and app as BackPack.
-FROM debian:bookworm-slim AS slipgate
-
-ARG SLIPGATE_VERSION=v1.6.8
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl openssl openssh-server libssl3 \
-    && useradd -r -M -U -s /usr/sbin/nologin sgrun \
-    && mkdir -p /data \
-    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
-       B="https://github.com/anonvector/slipgate/releases/download/${SLIPGATE_VERSION}" \
-    && cd /usr/local/bin \
-    && for f in slipgate dnstt-server vaydns-server slipstream-server caddy-naive; do \
-           curl -fsSL -o "$f" "$B/$f-linux-amd64" || exit 1; \
-       done \
-    && printf '%s  %s\n' \
-           fa92109a566b62d31e1af17984281abc6b30e16af42d06fef472e9badf936fc5 slipgate \
-           c5e627b03e1e79329450833adcd52cf907d8102fd9d2498a2ffbdee1d69ff02f dnstt-server \
-           9a6efbd0764ea1f9da199b1b16eb6f536c2a53700d4d5255bd8ea20203737b7e vaydns-server \
-           d0254a986e7841cc1555fec459db6df562dd24c1186af6656c20a4a90d9e11ef slipstream-server \
-           88099ffd284666727b1d3e8224320e9190e1171932f9c3a5e871dc2f67380fef caddy-naive \
-           | sha256sum -c - \
-    && chmod 0755 slipgate dnstt-server vaydns-server slipstream-server caddy-naive; \
-    fi \
-    # Only what runs is kept: no download tool, package lists, manuals or translations
-    && apt-get purge -y --auto-remove curl \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /etc/ssh/ssh_host_* \
-              /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/locale/*
-
-COPY --from=masterdns /masterdnsvpn-server /usr/local/bin/masterdnsvpn-server
-COPY --from=masterdns /src/server_config.toml.simple /usr/local/share/slipgate/masterdns-server.toml
-COPY --from=masterdns /src/client_config.toml.simple /usr/local/share/slipgate/masterdns-client.toml
-COPY slipgate/masterdns.sh /usr/local/share/slipgate/masterdns.sh
-COPY slipgate/entrypoint.sh /entrypoint.sh
-RUN chmod 0755 /entrypoint.sh
-
-# GooseRelayVPN (optional, GOOSE=yes): only its server, built from the pinned release.
-# https://github.com/kianmhz/GooseRelayVPN (MIT). The commit is checked, go.sum checks the modules.
-FROM golang:1.22-alpine AS goose
-
-ARG GOOSE_VERSION=v1.7.1
-ARG GOOSE_COMMIT=ec72d79c056f9b866ead5bfa2fdaa32381956bdb
-
-RUN set -eux; \
-    apk add --no-cache git; \
-    git clone --depth 1 --branch "$GOOSE_VERSION" https://github.com/kianmhz/GooseRelayVPN /src; \
-    cd /src; \
-    [ "$(git rev-parse HEAD)" = "$GOOSE_COMMIT" ]; \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$GOOSE_VERSION" -o /goose-server ./cmd/server
-
-# C-Tunnel (optional, CTUNNEL_LINK): its manager and engine, built from the pinned release.
-# https://github.com/CIAUB/C-Tunnel (AGPL-3.0). The commit is checked, go.sum checks the modules.
-FROM golang:1.26-alpine AS ctunnel
-
-ARG CTUNNEL_VERSION=v2.2.1
-ARG CTUNNEL_COMMIT=b7b51733196f0b24d09fa5c5ba55b206dee26439
-
-RUN set -eux; \
-    apk add --no-cache git; \
-    git clone --depth 1 --branch "$CTUNNEL_VERSION" https://github.com/CIAUB/C-Tunnel /src; \
-    cd /src; \
-    [ "$(git rev-parse HEAD)" = "$CTUNNEL_COMMIT" ]; \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/ ./cmd/ctunnel ./cmd/ctunnel-engine
-
-# EZTunnel (optional, EZTUNNEL_CODE): built from the pinned release, with ez-config (ours), which does
-# what its interactive manager does with a pairing code. https://github.com/B3hnamR/EZTunnel (AGPL-3.0).
-# The commit is checked, Cargo.lock pins the crates. BoringSSL (its Chrome-like TLS) needs cmake and C++,
-# and bindgen needs a dynamically linked build.
-FROM rust:1-alpine AS eztunnel
-
-ARG EZTUNNEL_VERSION=v0.18.0
-ARG EZTUNNEL_COMMIT=e35c92a5c3fb01bb247e792497060a034a03b093
-
-RUN apk add --no-cache git musl-dev make cmake g++ perl linux-headers clang-dev
-RUN set -eux; \
-    git clone --depth 1 --branch "$EZTUNNEL_VERSION" https://github.com/B3hnamR/EZTunnel /src; \
-    [ "$(git -C /src rev-parse HEAD)" = "$EZTUNNEL_COMMIT" ]
-COPY eztunnel/ez-config.rs /src/src/bin/ez-config.rs
-RUN set -eux; \
-    cd /src; \
-    RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --locked --bin eztunnel --bin ez-config; \
-    mkdir /out; cp target/release/eztunnel target/release/ez-config /out/
-
 # The image that runs.
 FROM ghcr.io/mhsanaei/3x-ui:latest
 
-# The base image brings the Sanaei panel (3x-ui). The Rebecca node is added below, and the
-# variable XRAY_PANEL picks at start which of the two runs.
+# The base image brings the Sanaei panel (3x-ui). BackPack is added below.
 
 # Only what runs here: supervisor runs every process, gawk is what the log colouring in
 # fake_journalctl.sh is written for. bash and curl are already in the base image. xz unpacks
@@ -128,7 +30,7 @@ FROM ghcr.io/mhsanaei/3x-ui:latest
 # L3 rows (xDi, SNI) run `tc qdisc replace` and set the queue length, and the path checks use
 # `ss` and `ping -M do`. They only matter where the host grants CAP_NET_ADMIN and /dev/net/tun.
 RUN apk add --no-cache supervisor bash curl gawk xz iproute2 iproute2-tc iproute2-ss iputils-ping nftables libstdc++ libgcc \
-    && mkdir -p /etc/supervisor/conf.d /etc/supervisor/custom.d /etc/supervisor/panel.d /etc/systemd/system /etc/backpack /var/log \
+    && mkdir -p /etc/supervisor/conf.d /etc/supervisor/custom.d /etc/systemd/system /etc/backpack /var/log \
     # BackPack calls sudo; there is nobody to elevate to in a container
     && printf '#!/bin/bash\nexec "$@"\n' > /usr/bin/sudo && chmod +x /usr/bin/sudo \
     # Unit files for the web panel and the monitor. They run as programs of supervisord.conf;
@@ -172,95 +74,21 @@ RUN set -eux; \
     /usr/local/bin/helpers.sh install; \
     /usr/local/bin/helpers.sh verify
 
-# Rebecca node (XRAY_PANEL=rebecca): rebecca-node, which a Rebecca panel on another server
-# manages, and the Xray it runs.
-# The node: always the latest release, checked against the .sha256 file published next to it
-# (REBECCA_NODE_VERSION=v1.10.2, say, builds that one instead).
-# Xray: pinned, and rebecca.sha256 holds its checksums: to move to another version, change it here
-# and put the new checksums in that file.
-ARG REBECCA_NODE_VERSION=latest
-ARG REBECCA_XRAY_VERSION=v26.11.9
-COPY rebecca/rebecca.sha256 /tmp/rebecca/rebecca.sha256
-# The release feed changes when a new node is published, so a build cache never keeps an old one.
-ADD https://github.com/rebeccapanel/rebecca-node/releases.atom /tmp/rebecca/releases.atom
-RUN set -eux; \
-    case "$(uname -m)" in \
-      x86_64|amd64)  ARCH=amd64; XRAY_ASSET=Xray-linux-64.zip ;; \
-      aarch64|arm64) ARCH=arm64; XRAY_ASSET=Xray-linux-arm64-v8a.zip ;; \
-      *) echo "unsupported architecture: $(uname -m)"; exit 1 ;; \
-    esac; \
-    REPO=https://github.com/rebeccapanel/rebecca-node; \
-    VERSION="$REBECCA_NODE_VERSION"; \
-    cd /tmp/rebecca; \
-    candidates="$VERSION"; \
-    # "latest": a release can be published before its files are uploaded, so older ones stand by
-    if [ "$VERSION" = latest ]; then \
-      url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$REPO/releases/latest"); \
-      newest=${url##*/}; \
-      candidates="$newest $(grep -oE 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+"' releases.atom | sed 's|.*/||; s|"$||' | grep -vxF "$newest" | sort -rV | head -n 3 | tr '\n' ' ')"; \
-    fi; \
-    found=; \
-    for VERSION in $candidates; do \
-      case "$VERSION" in v[0-9]*) ;; *) continue ;; esac; \
-      NODE_ASSET="rebecca-node-${VERSION}-linux-${ARCH}"; \
-      if curl -fsSL -o "$NODE_ASSET" "$REPO/releases/download/${VERSION}/${NODE_ASSET}" \
-         && curl -fsSL -o node.sha256 "$REPO/releases/download/${VERSION}/${NODE_ASSET}.sha256"; then found=1; break; fi; \
-      echo "rebecca-node ${VERSION}: files not available, trying an older release"; \
-    done; \
-    [ -n "$found" ] || { echo "no rebecca-node release could be downloaded (tried: $candidates)"; exit 1; }; \
-    echo "$(awk '{print $1; exit}' node.sha256)  ${NODE_ASSET}" | sha256sum -c -; \
-    curl -fsSL -o "$XRAY_ASSET" "https://github.com/XTLS/Xray-core/releases/download/${REBECCA_XRAY_VERSION}/${XRAY_ASSET}"; \
-    line=$(grep -E "[[:space:]]${XRAY_ASSET}\$" rebecca.sha256) || { echo "rebecca.sha256 has no checksum for ${XRAY_ASSET}"; exit 1; }; \
-    echo "$line" | sha256sum -c -; \
-    mkdir -p /opt/rebecca/node /opt/rebecca/xray; \
-    install -m 0755 "$NODE_ASSET" /opt/rebecca/node/rebecca-node; \
-    echo "${VERSION#v}" > /opt/rebecca/node/VERSION; \
-    unzip -q "$XRAY_ASSET" xray geoip.dat geosite.dat -d /opt/rebecca/xray; \
-    chmod 0755 /opt/rebecca/xray/xray; \
-    # The node's data goes into the volume that already keeps 3x-ui's database
-    ln -s /etc/x-ui/rebecca-node /var/lib/rebecca-node; \
-    # Fail the build, not the deploy, if something here cannot run on this image
-    /opt/rebecca/xray/xray version; \
-    python3 -c 'import json, re, ssl, subprocess'; \
-    cd /; rm -rf /tmp/rebecca
-
-COPY --from=slipgate / /opt/slipgate
-COPY slipgate/start.sh /usr/local/bin/slipgate-start.sh
-COPY --chmod=0755 slipgate/links.sh /usr/local/bin/slipgate-links
-COPY --chmod=0755 slipgate/masterdns-info.sh /usr/local/bin/masterdns-info
-COPY slipgate/panel-slipgate.conf /usr/local/share/backpack-railway/
-COPY --from=goose /goose-server /usr/local/bin/goose-server
-COPY --from=goose /src/apps_script/Code.gs /usr/local/share/backpack-railway/goose-Code.gs
-COPY --chmod=0755 goose/start.sh /usr/local/bin/goose-start.sh
-COPY --chmod=0755 goose/info.sh /usr/local/bin/goose-info
-COPY goose/panel-goose.conf /usr/local/share/backpack-railway/
-COPY --from=ctunnel /out/ /usr/local/bin/
-COPY --chmod=0755 ctunnel/apply.sh /usr/local/bin/ctunnel-apply.sh
-COPY --chmod=0755 ctunnel/test.sh /usr/local/bin/ctunnel-test.sh
-COPY --from=eztunnel /out/ /usr/local/bin/
-COPY --chmod=0755 eztunnel/start.sh /usr/local/bin/eztunnel-start.sh
-# fail the build, not the deploy, if the binaries cannot run on this image
-RUN eztunnel --version
 COPY system/fake_systemctl.sh /usr/bin/systemctl
 COPY system/fake_journalctl.sh /usr/bin/journalctl
 COPY backpack/apply-link.sh /usr/local/bin/apply-link.sh
 COPY backpack/conn-test.sh /usr/local/bin/conn-test.sh
 COPY backpack/panel-config.sh /usr/local/bin/panel-config.sh
-COPY rebecca/rebecca-node.py /usr/local/bin/rebecca-node.py
-# The command the Rebecca panel's "Restart service" / "Update service" buttons make the node run
-# (the node looks for `rebecca-node` in PATH and /usr/local/bin). The node itself is in /opt/rebecca/node.
-COPY rebecca/rebecca-node-cli.sh /usr/local/bin/rebecca-node
-COPY sanaei/panel-sanaei.conf rebecca/panel-rebecca.conf /usr/local/share/backpack-railway/
 COPY system/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY system/entrypoint.sh /entrypoint.sh
 
 # fake_systemctl.sh calls a bare `supervisorctl`, which only finds its socket through a
 # config in one of its default locations - point /etc/supervisord.conf at ours.
 RUN chmod +x /usr/bin/systemctl /usr/bin/journalctl /usr/local/bin/apply-link.sh /usr/local/bin/conn-test.sh \
-             /usr/local/bin/panel-config.sh /usr/local/bin/rebecca-node.py /usr/local/bin/rebecca-node /usr/local/bin/slipgate-start.sh /entrypoint.sh \
+             /usr/local/bin/panel-config.sh /entrypoint.sh \
     && ln -sf /etc/supervisor/conf.d/supervisord.conf /etc/supervisord.conf
 
-# Ports for the platform: 2053 = 3x-ui panel (not used by the Rebecca node), 7777 = BackPack web panel
+# Ports for the platform: 2053 = 3x-ui panel, 7777 = BackPack web panel
 EXPOSE 2053 7777
 
 ENTRYPOINT ["/entrypoint.sh"]

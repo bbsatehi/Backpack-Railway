@@ -6,8 +6,6 @@
 
 ورک‌فلوی **Deploy to Railway** همهٔ کارها را خودش انجام می‌دهد: پروژه و سرویس را می‌سازد (یا همان قبلی را پیدا می‌کند)، Volume را روی `/etc/x-ui` می‌گذارد، متغیرها را ثبت می‌کند، دامنه می‌سازد و پروژه را build و دیپلوی می‌کند.
 
-> **SlipGate روی Railway اجرا نمی‌شود**، چون تونل‌های DNS آن به UDP عمومی نیاز دارند. برای آن از [Fly.io](../README_FA.md#flyio) استفاده کن.
-
 ## نصب
 
 ### ۱. Fork
@@ -31,8 +29,6 @@
 | `TUNNEL_LINK` | بله (بار اول) | Setup Link تونل BackPack (`backpack://…`) |
 | `PANEL_PASSWORD` | توصیه می‌شود | رمز پنل BackPack، ۸ تا ۱۲۸ کاراکتر |
 | `TEST_LINK` | نه | لینک تست اتصال |
-| `REBECCA_NODE_BUNDLE` | فقط نود ربکا | [بستهٔ نصب نود](../README_FA.md#راهاندازی-نود-ربکا) |
-| `REBECCA_CONTROL_BOOTSTRAP` | نه | فقط نود به مستر |
 
 ساختن Setup Link روی سرور ایران: [راهنمای اصلی](../README_FA.md#نصب-در-۵-قدم).
 
@@ -66,7 +62,6 @@
 | `project_name` | نام پروژه در Railway | `backpack-<نام-GitHub>` |
 | `service_name` | نام سرویس | `backpack` |
 | `workspace` | فقط برای ساخت پروژه وقتی چند workspace داری | خالی |
-| `xray_panel` | `sanaei` یا `rebecca` | `sanaei` |
 | `domain_port` | دامنه کدام پورت را نشان بدهد: `7777` یا `2053` | `7777` |
 | `backpack_webui` | پنل وب BackPack | روشن |
 | `backpack_monitor` | watchdog و بات تلگرام | روشن |
@@ -74,17 +69,12 @@
 | `test_link` | لینک تست اتصال | Secret |
 | `panel_password` | رمز پنل BackPack | Secret |
 | `panel_port` | پورت پنل BackPack | `7777` |
-| `rebecca_node_port` | پورت نود | `62050` |
-| `rebecca_node_public` | اتصال مستقیم پنل به نود؛ TCP Proxy خودکار ساخته می‌شود | `false` |
-| `rebecca_node_to_master` | چاپ گواهی نود در لاگ | `false` |
-| `rebecca_node_bundle` | بستهٔ نصب نود | Secret |
-| `rebecca_control_bootstrap` | فایل bootstrap | Secret |
 
 رمز و لینک را ترجیحاً در Secrets بگذار، نه در کادرها. لاگ Actions در Fork عمومی را همه می‌بینند؛ مقدارهای محرمانه در آن پنهان می‌شوند.
 
 ### Variableهای اختیاری
 
-در تب **Variables** همان صفحه: `RAILWAY_PROJECT`، `RAILWAY_SERVICE`، `RAILWAY_WORKSPACE`، `XRAY_PANEL`، `DOMAIN_PORT`، `PANEL_PORT`، `BACKPACK_WEBUI`، `BACKPACK_MONITOR`، `REBECCA_NODE_PORT`، `REBECCA_NODE_PUBLIC`، `REBECCA_NODE_TO_MASTER` و `RAILWAY_AUTODEPLOY` = `true` (دیپلوی با هر push).
+در تب **Variables** همان صفحه: `RAILWAY_PROJECT`، `RAILWAY_SERVICE`، `RAILWAY_WORKSPACE`، `DOMAIN_PORT`، `PANEL_PORT`، `BACKPACK_WEBUI`، `BACKPACK_MONITOR` و `RAILWAY_AUTODEPLOY` = `true` (دیپلوی با هر push).
 
 معنی هر متغیر: [جدول متغیرها](../README_FA.md#متغیرها).
 
@@ -126,7 +116,6 @@ bash deploy/railway-deploy.sh
 | `Could not create the volume` | پلن به سقف Volume رسیده؛ Volume بی‌استفاده را پاک کن |
 | `has a volume on …` | مسیر Volume را `/etc/x-ui` کن |
 | `Several projects are called …` | نام یکی را عوض کن |
-| `already has a TCP proxy for port …` | TCP Proxy را حذف کن یا `rebecca_node_port` را برابرش بگذار |
 | `The deployment failed` | لاگ build را بالاتر در همان اجرا ببین |
 
 خطاهای خود تونل و پنل: [عیب‌یابی اصلی](../README_FA.md#عیبیابی). هزینه‌ها: [راهنمای اصلی](../README_FA.md#هزینهها).

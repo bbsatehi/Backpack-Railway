@@ -10,17 +10,13 @@
 # (railway.com -> Account Settings -> Tokens, "No workspace"). A project token is not enough.
 #
 # Settings, all through environment variables (the README explains each one):
-#   TUNNEL_LINK, TEST_LINK, PANEL_PASSWORD, PANEL_PORT, XRAY_PANEL, BACKPACK_WEBUI,
-#   BACKPACK_MONITOR, REBECCA_NODE_BUNDLE, REBECCA_NODE_PORT, REBECCA_NODE_PUBLIC,
-#   REBECCA_NODE_TO_MASTER, REBECCA_CONTROL_BOOTSTRAP   set on the service
-#   GOOSE               yes or no: the GooseRelayVPN server, reached through a TCP proxy on 9443
+#   TUNNEL_LINK, TEST_LINK, PANEL_PASSWORD, PANEL_PORT, BACKPACK_WEBUI,
+#   BACKPACK_MONITOR   set on the service
 #   RAILWAY_PROJECT     project name (default: backpack-<repository owner>)
 #   RAILWAY_SERVICE     service name (default: backpack)
 #   RAILWAY_WORKSPACE   workspace name or ID; needed only to CREATE a project when you have several
 #   DOMAIN_PORT         7777 (BackPack panel) or 2053 (3x-ui). Default: 7777 for a new domain,
 #                       an existing domain is left as it is.
-#
-# SlipGate is not available on Railway (its DNS tunnels need public UDP).
 
 set -euo pipefail
 
@@ -39,24 +35,9 @@ unset RAILWAY_TOKEN
 lower() { printf '%s' "$1" | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]'; }
 valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 
-case "$(lower "${XRAY_PANEL:-}")" in
-    '') ;;
-    sanaei|3x-ui|3xui|x-ui|xui) XRAY_PANEL=sanaei ;;
-    rebecca|rebecca-node) XRAY_PANEL=rebecca ;;
-    *) die "XRAY_PANEL is '$XRAY_PANEL'. Use sanaei or rebecca." ;;
-esac
-case "$(lower "${GOOSE:-}")" in
-    '') GOOSE="" ;;
-    yes|true|1|on) GOOSE=yes ;;
-    no|false|0|off) GOOSE=no ;;
-    *) die "GOOSE is '$GOOSE'. Use yes or no." ;;
-esac
-for name in PANEL_PORT REBECCA_NODE_PORT DOMAIN_PORT; do
+for name in PANEL_PORT DOMAIN_PORT; do
     [ -z "${!name:-}" ] || valid_port "${!name}" || die "$name must be a number from 1 to 65535."
 done
-PUBLIC=no
-case "$(lower "${REBECCA_NODE_PUBLIC:-}")" in true|1|yes|on) PUBLIC=yes ;; esac
-
 PROJECT=${RAILWAY_PROJECT:-}
 if [ -z "$PROJECT" ] && [ -n "${GITHUB_REPOSITORY_OWNER:-}" ]; then
     PROJECT="backpack-$(lower "$GITHUB_REPOSITORY_OWNER")"
@@ -105,7 +86,7 @@ fi
 present=$("$RW" variable list --service "$SERVICE_ID" --json | json 'print("\n".join(data))')
 has() { grep -qx "$1" <<<"$present"; }
 
-if [ -z "${TUNNEL_LINK:-}${TEST_LINK:-}" ] && ! has TUNNEL_LINK && ! has TEST_LINK && [ "$PUBLIC" = no ]; then
+if [ -z "${TUNNEL_LINK:-}${TEST_LINK:-}" ] && ! has TUNNEL_LINK && ! has TEST_LINK; then
     say "NOTE: no TUNNEL_LINK: the service runs without a BackPack tunnel until you set one."
 fi
 
@@ -129,9 +110,7 @@ set_var() {  # <name> <value>; the value goes through stdin, never the command l
         || die "Could not set $1."
 }
 set_names=()
-for name in CTUNNEL_LINK CTUNNEL_TEST_LINK EZTUNNEL_CODE TUNNEL_LINK TEST_LINK PANEL_PASSWORD PANEL_PORT XRAY_PANEL BACKPACK_WEBUI BACKPACK_MONITOR \
-            REBECCA_NODE_PORT REBECCA_NODE_BUNDLE REBECCA_NODE_PUBLIC REBECCA_NODE_TO_MASTER \
-            REBECCA_CONTROL_BOOTSTRAP GOOSE; do
+for name in TUNNEL_LINK TEST_LINK PANEL_PASSWORD PANEL_PORT BACKPACK_WEBUI BACKPACK_MONITOR; do
     [ -n "${!name:-}" ] || continue
     set_var "$name" "${!name}"
     set_names+=("$name")
@@ -155,32 +134,6 @@ elif [ -n "${DOMAIN_PORT:-}" ]; then
     say "Pointing $current at port $DOMAIN_PORT ..."
     "$RW" domain update "$current" --port "$DOMAIN_PORT" --service "$SERVICE_ID" --json >/dev/null \
         || die "Could not change the domain's port."
-fi
-
-# A TCP proxy for the Rebecca node, when the panel connects to it directly.
-if [ "$PUBLIC" = yes ]; then
-    node_port=${REBECCA_NODE_PORT:-62050}
-    proxies=$("$RW" tcp-proxy --service "$SERVICE_ID" list --json)
-    have=$(json 'print(" ".join(str(p["applicationPort"]) for p in data.get("proxies", [])))' <<<"$proxies")
-    if [ -z "$have" ]; then
-        say "Creating a TCP proxy for the node port $node_port ..."
-        "$RW" tcp-proxy --service "$SERVICE_ID" create --port "$node_port" >/dev/null
-    elif ! grep -qw "$node_port" <<<"$have"; then
-        die "The service already has a TCP proxy for port $have. Delete it in Railway, or set REBECCA_NODE_PORT to it."
-    fi
-fi
-
-# A TCP proxy for GooseRelayVPN: Code.gs posts to it.
-if [ "$GOOSE" = yes ]; then
-    proxies=$("$RW" tcp-proxy --service "$SERVICE_ID" list --json)
-    have=$(json 'print(" ".join(str(p["applicationPort"]) for p in data.get("proxies", [])))' <<<"$proxies")
-    if [ -z "$have" ]; then
-        say "Creating a TCP proxy for GooseRelayVPN (port 9443) ..."
-        "$RW" tcp-proxy --service "$SERVICE_ID" create --port 9443 >/dev/null
-    elif ! grep -qw 9443 <<<"$have"; then
-        say "WARNING: the service already has a TCP proxy for port $have, so GooseRelayVPN has no public address."
-        say "         Add one for port 9443 in Railway -> Settings -> Networking, or delete the other one and run this again."
-    fi
 fi
 
 # --- 6. build and deploy -------------------------------------------------------------------------

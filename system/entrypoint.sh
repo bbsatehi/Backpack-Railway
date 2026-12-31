@@ -2,53 +2,19 @@
 
 echo "Starting Initialization for Backpack-Railway..."
 
-# What runs Xray next to BackPack: XRAY_PANEL=sanaei (the default: the 3x-ui panel, here) or
-# rebecca (only rebecca-node, managed by a Rebecca panel on another server).
-# A value that is neither stops the container, so a typing mistake never starts the other one.
-case "$(printf '%s' "${XRAY_PANEL:-}" | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]')" in
-    ''|sanaei|3x-ui|3xui|x-ui|xui) XRAY_PANEL=sanaei ;;
-    rebecca|rebecca-node)          XRAY_PANEL=rebecca ;;
-    *)  echo "ERROR: XRAY_PANEL is '$XRAY_PANEL'. Set it to sanaei (the default) or rebecca."
-        exit 1 ;;
-esac
-export XRAY_PANEL
-echo "Panel: $XRAY_PANEL (variable XRAY_PANEL)"
-
-mkdir -p /etc/x-ui /etc/backpack /etc/supervisor/panel.d
-# 3x-ui and the Rebecca node both keep their data here; without a volume it is gone at the
-# next deploy.
+mkdir -p /etc/x-ui /etc/backpack
+# 3x-ui keeps its data here; without a volume it is gone at the next deploy.
 if ! grep -qs ' /etc/x-ui ' /proc/mounts; then
-    echo "WARNING: no volume is mounted at /etc/x-ui - 3x-ui users and settings (or the Rebecca node's files) are LOST at the next deploy."
+    echo "WARNING: no volume is mounted at /etc/x-ui - 3x-ui users and settings are LOST at the next deploy."
 fi
 
-# supervisord runs the programs of exactly one of the two.
-rm -f /etc/supervisor/panel.d/*.conf
-cp "/usr/local/share/backpack-railway/panel-$XRAY_PANEL.conf" /etc/supervisor/panel.d/
-
-if [ "$XRAY_PANEL" = rebecca ]; then
-    echo "Rebecca node mode: no panel runs here; your Rebecca panel manages this node on port ${REBECCA_NODE_PORT:-62050} (REBECCA_NODE_PORT), through the tunnel or directly (REBECCA_NODE_PUBLIC=true)."
-elif [ ! -f "/etc/x-ui/x-ui.db" ]; then
+if [ ! -f "/etc/x-ui/x-ui.db" ]; then
     echo "Creating new database with admin/admin on port 2053..."
     cd /app && ./x-ui setting -username admin -password admin -port 2053
 else
     echo "Updating existing database to ensure port is 2053..."
     cd /app && ./x-ui setting -port 2053
 fi
-
-# SlipGate: runs next to BackPack, on its own ports, when a domain is set for it (Fly.io only).
-if [ -n "${SLIPGATE_DOMAIN:-}" ]; then
-    cp /usr/local/share/backpack-railway/panel-slipgate.conf /etc/supervisor/panel.d/
-    echo "SLIPGATE_DOMAIN is set - SlipGate tunnels run next to BackPack."
-fi
-
-# GooseRelayVPN: its own exit server on port 9443, next to BackPack, when GOOSE=yes.
-case "$(printf '%s' "${GOOSE:-}" | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]')" in
-    yes|true|1|on)
-        cp /usr/local/share/backpack-railway/panel-goose.conf /etc/supervisor/panel.d/
-        echo "GOOSE is on - the GooseRelayVPN server runs on port 9443." ;;
-    ''|no|false|0|off) ;;
-    *)  echo "WARNING: GOOSE is '$GOOSE'. Use yes or no; GooseRelayVPN stays off." ;;
-esac
 
 # BackPack's protocol helpers (installed while the image was built): say in the log, with
 # one line each, which ones are there and run. Only a report: the build already refuses an image whose

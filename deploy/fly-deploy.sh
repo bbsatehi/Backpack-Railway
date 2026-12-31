@@ -15,33 +15,9 @@
 #                     runs the test at start and prints the verdict in the logs (fly logs).
 #                     Remove it afterwards:  fly secrets unset TEST_LINK -a <app>
 #   PANEL_PASSWORD    password of the BackPack web panel             (recommended)
-#   XRAY_PANEL        optional: sanaei (the default: the 3x-ui panel runs here) or rebecca (only
-#                     rebecca-node, managed by your Rebecca panel on another server). The app
-#                     keeps the value; to switch back, deploy with XRAY_PANEL=sanaei.
-#   REBECCA_NODE_BUNDLE  Rebecca only: the "Node install bundle" from the Rebecca panel, e.g.
-#                     REBECCA_NODE_BUNDLE="$(cat node_install_bundle.pem)"
-#   REBECCA_NODE_TO_MASTER, REBECCA_CONTROL_BOOTSTRAP
-#                     Rebecca only, optional: the node connects to the panel (see the README).
 #   BACKPACK_WEBUI, BACKPACK_MONITOR
 #                     optional: true or false. The app keeps the value.
-#   REBECCA_NODE_PORT Rebecca only, optional (default 62050). The app keeps the value.
 #   PANEL_PORT        optional: port of the BackPack panel (default 7777). Give it on every deploy.
-#   REBECCA_NODE_PUBLIC
-#                     Rebecca only, optional: true publishes the node port on a dedicated IPv4
-#                     (billed monthly). Give it, and a non-default port, on every deploy.
-#   SLIPGATE          optional: yes runs the SlipGate tunnels in this same app (dedicated IPv4,
-#                     billed monthly; the panel moves to port 8443), no removes them. Empty keeps.
-#   SLIPGATE_DOMAIN, SLIPGATE_USER, SLIPGATE_PASSWORD, SLIPGATE_DISABLE, SLIPGATE_NAIVE_DOMAIN
-#                     optional, see slipgate/README.md. The app keeps the values.
-#   MASTERDNS, MASTERDNS_DOMAIN, MASTERDNS_ENCRYPTION, MASTERDNS_CONFIG
-#                     optional: MasterDnsVPN, part of SlipGate (on unless MASTERDNS=no).
-#   GOOSE             optional: yes runs the GooseRelayVPN server on port 9443, no removes it.
-#                     Empty keeps. The key is generated and printed in the logs.
-#   CTUNNEL_LINK      optional: a ctunnel://... link of a Reverse layer-4 method (C-Tunnel next to
-#                     BackPack). The app keeps it; "off" turns it off.
-#   CTUNNEL_TEST_LINK optional: a ctunnel-test://... link; runs C-Tunnel's connection test.
-#   EZTUNNEL_CODE     optional: the ezt1-... pairing code of a Reverse tunnel made on the Iran server
-#                     (EZTunnel next to BackPack). The app keeps it; "off" turns it off.
 #   FLY_APP_NAME      app name: lowercase letters, digits and dashes, unique on all of Fly.io
 #                     (in GitHub Actions the default is backpack-<repository owner>)
 #   FLY_REGION        Fly region code (default: fra; an app that already has machines keeps their region)
@@ -50,9 +26,7 @@
 #                     Fly bills the memory you RESERVE for every second the machine runs, about
 #                     $6 per GB per month, so 256 instead of 512 saves about $1.50 a month.
 #                     512 is right for the 3x-ui panel (Railway measured ~430 MB average and
-#                     ~540 MB peak for 3x-ui + Xray + BackPack). A Rebecca node alone measured
-#                     ~125 MB average and ~200 MB peak, so 256 can do there. It is not tested on
-#                     Fly.io: if the machine restarts with "out of memory", go back to 512.
+#                     ~540 MB peak for 3x-ui + Xray + BackPack).
 
 set -euo pipefail
 
@@ -67,15 +41,6 @@ FLY=$(command -v flyctl || command -v fly || true)
 if [ -z "${TUNNEL_LINK:-}" ] && [ -z "${TEST_LINK:-}" ]; then
     say "NOTE: no TUNNEL_LINK. A value set by an earlier deploy stays; a new app runs without a BackPack tunnel."
 fi
-# A wrong value would keep the container from starting, so stop here instead.
-panel=$(printf '%s' "${XRAY_PANEL:-}" | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]')
-case "$panel" in
-    '') ;;
-    sanaei|3x-ui|3xui|x-ui|xui) panel=sanaei ;;
-    rebecca|rebecca-node) panel=rebecca ;;
-    *) die "XRAY_PANEL is '$XRAY_PANEL'. Use sanaei or rebecca." ;;
-esac
-
 # --- settings --------------------------------------------------------------------------------
 APP=${FLY_APP_NAME:-}
 if [ -z "$APP" ] && [ -n "${GITHUB_REPOSITORY_OWNER:-}" ]; then
@@ -93,27 +58,13 @@ REGION_GIVEN=no
 if [ -n "${FLY_REGION:-}" ]; then REGION_GIVEN=yes; fi
 ORG=${FLY_ORG:-personal}
 
-case "$(printf '%s' "${SLIPGATE:-}" | tr '[:upper:]' '[:lower:]')" in
-    '') SG=keep ;;
-    yes|true|1|on) SG=yes ;;
-    no|false|0|off) SG=no ;;
-    *) die "SLIPGATE is '$SLIPGATE'. Use yes or no." ;;
-esac
-
-case "$(printf '%s' "${GOOSE:-}" | tr '[:upper:]' '[:lower:]')" in
-    '') GR=keep ;;
-    yes|true|1|on) GR=yes ;;
-    no|false|0|off) GR=no ;;
-    *) die "GOOSE is '$GOOSE'. Use yes or no." ;;
-esac
-
 # Memory is the part of the bill you choose (see FLY_VM_MEMORY above).
 VM_MEMORY=${FLY_VM_MEMORY:-512}
 if ! printf '%s' "$VM_MEMORY" | grep -Eq '^[0-9]+$' || [ "$VM_MEMORY" -lt 256 ] || [ "$VM_MEMORY" -gt 2048 ] || [ $((VM_MEMORY % 256)) -ne 0 ]; then
     die "FLY_VM_MEMORY is '$VM_MEMORY'. Use 256, 512, 1024 or 2048 (MB)."
 fi
-if [ "$VM_MEMORY" -lt 512 ] && [ "$panel" != rebecca ]; then
-    say "WARNING: FLY_VM_MEMORY=$VM_MEMORY is meant for a Rebecca node (XRAY_PANEL=rebecca). The 3x-ui panel with Xray needs about 430-540 MB: keep 512 for it."
+if [ "$VM_MEMORY" -lt 512 ]; then
+    say "WARNING: the 3x-ui panel with Xray needs about 430-540 MB: keep FLY_VM_MEMORY at 512 or more."
 fi
 
 say "App: $APP   region: $REGION   organization: $ORG   memory: ${VM_MEMORY} MB"
@@ -125,44 +76,6 @@ else
     say "Creating app $APP ..."
     "$FLY" apps create "$APP" --org "$ORG" \
         || die "Could not create the app. The name may already be taken on Fly.io (try another FLY_APP_NAME), or the token cannot create apps: use an organization token (fly tokens create org)."
-fi
-
-# --- SlipGate on or off: the app remembers it as the secret SLIPGATE_DOMAIN -----------------------
-app_secrets=$("$FLY" secrets list --app "$APP" 2>/dev/null || true)
-had_domain=no
-if grep -qw SLIPGATE_DOMAIN <<<"$app_secrets"; then had_domain=yes; fi
-if [ "$SG" = keep ]; then
-    SG=$had_domain
-    if [ -n "${SLIPGATE_DOMAIN:-}" ]; then SG=yes; fi
-fi
-if [ "$SG" = yes ]; then
-    # 3x-ui, BackPack and ten tunnels together do not fit in 512 MB.
-    if [ -z "${FLY_VM_MEMORY:-}" ]; then VM_MEMORY=1024; fi
-    if [ -z "${SLIPGATE_DOMAIN:-}" ] && [ "$had_domain" = no ]; then
-        SLIPGATE_DOMAIN=example.com
-        say "NOTE: no SLIPGATE_DOMAIN: using example.com, which only works for a test."
-    fi
-    say "SlipGate: on (memory ${VM_MEMORY} MB)"
-else
-    SLIPGATE_DOMAIN="" SLIPGATE_USER="" SLIPGATE_PASSWORD="" SLIPGATE_DISABLE="" SLIPGATE_NAIVE_DOMAIN=""
-    MASTERDNS="" MASTERDNS_DOMAIN="" MASTERDNS_ENCRYPTION="" MASTERDNS_CONFIG=""
-    if [ "$had_domain" = yes ]; then
-        say "SlipGate: turning it off"
-        "$FLY" secrets unset --stage --app "$APP" SLIPGATE_DOMAIN >/dev/null
-    fi
-fi
-
-# --- GooseRelayVPN on or off: the app remembers it as the secret GOOSE ---------------------------------
-had_goose=no
-if grep -qw GOOSE <<<"$app_secrets"; then had_goose=yes; fi
-[ "$GR" != keep ] || GR=$had_goose
-GOOSE=""
-if [ "$GR" = yes ]; then
-    GOOSE=yes
-    say "GooseRelayVPN: on (port 9443)"
-elif [ "$had_goose" = yes ]; then
-    say "GooseRelayVPN: turning it off"
-    "$FLY" secrets unset --stage --app "$APP" GOOSE >/dev/null
 fi
 
 # --- region of the machines the app already has ---------------------------------------------------
@@ -198,28 +111,15 @@ else
 fi
 
 # --- 3. secrets (staged: they are applied by the deploy below) -----------------------------------
-# The node install bundle has many lines; one line is safer to pass on, and the container reads
-# either form.
-if [ -n "${REBECCA_NODE_BUNDLE:-}" ]; then
-    REBECCA_NODE_BUNDLE=$(printf '%s' "$REBECCA_NODE_BUNDLE" | tr -d '\r' | tr '\n' ' ')
-fi
-if [ -n "${REBECCA_CONTROL_BOOTSTRAP:-}" ]; then
-    REBECCA_CONTROL_BOOTSTRAP=$(printf '%s' "$REBECCA_CONTROL_BOOTSTRAP" | tr -d '\r' | tr '\n' ' ')
-fi
 secrets=()
 set_names=()   # only these are printed: a value may hold a private key
-for name in TUNNEL_LINK TEST_LINK PANEL_PASSWORD CTUNNEL_LINK CTUNNEL_TEST_LINK EZTUNNEL_CODE \
-            XRAY_PANEL BACKPACK_WEBUI BACKPACK_MONITOR REBECCA_NODE_PORT \
-            REBECCA_NODE_BUNDLE REBECCA_NODE_TO_MASTER REBECCA_CONTROL_BOOTSTRAP \
-            SLIPGATE_DOMAIN SLIPGATE_USER SLIPGATE_PASSWORD SLIPGATE_DISABLE SLIPGATE_NAIVE_DOMAIN GOOSE \
-            MASTERDNS MASTERDNS_DOMAIN MASTERDNS_ENCRYPTION MASTERDNS_CONFIG; do
+for name in TUNNEL_LINK TEST_LINK PANEL_PASSWORD BACKPACK_WEBUI BACKPACK_MONITOR; do
     if [ -n "${!name:-}" ]; then secrets+=("$name=${!name}"); set_names+=("$name"); fi
 done
 if [ "${#secrets[@]}" -gt 0 ]; then
     say "Setting secrets: $(IFS=,; printf '%s' "${set_names[*]}")"
     "$FLY" secrets set --stage --app "$APP" "${secrets[@]}" >/dev/null
 fi
-# (SLIPGATE_PASSWORD is optional: without it one is generated once and kept on the volume.)
 if [ -z "${PANEL_PASSWORD:-}" ]; then
     say "NOTE: PANEL_PASSWORD is not set. The BackPack panel then gets a random password at every start,"
     say "      printed in the logs (fly logs). Set it to keep one."
@@ -227,28 +127,9 @@ fi
 
 # --- 4. deploy exactly one machine --------------------------------------------------------------------
 # A copy of fly.toml carries your app name and region, so the file itself stays untouched.
-NODE_PORT=${REBECCA_NODE_PORT:-62050}
-PUBLIC=no
-case "$(printf '%s' "${REBECCA_NODE_PUBLIC:-}" | tr '[:upper:]' '[:lower:]')" in
-    true|1|yes|on) PUBLIC=yes ;;
-esac
 valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 if [ -n "${PANEL_PORT:-}" ]; then
     valid_port "$PANEL_PORT" || die "PANEL_PORT must be a number from 1 to 65535."
-fi
-if [ "$PUBLIC" = yes ]; then
-    [ "$panel" != sanaei ] || die "REBECCA_NODE_PUBLIC=true is only for XRAY_PANEL=rebecca."
-    valid_port "$NODE_PORT" || die "REBECCA_NODE_PORT must be a number from 1 to 65535."
-    case "$NODE_PORT" in
-        80|443|8080|8880|2052|2082|2083|2086|2087|2095|2096|8443|62051|"${PANEL_PORT:-7777}") die "REBECCA_NODE_PORT $NODE_PORT is already used." ;;
-    esac
-    if [ "$SG" = yes ]; then
-        case "$NODE_PORT" in 53|8443|8444|8081) die "REBECCA_NODE_PORT $NODE_PORT is used by SlipGate." ;; esac
-    fi
-fi
-if [ "$GR" = yes ]; then
-    [ "${PANEL_PORT:-}" != 9443 ] || die "PANEL_PORT 9443 is used by GooseRelayVPN."
-    { [ "$PUBLIC" != yes ] || [ "$NODE_PORT" != 9443 ]; } || die "REBECCA_NODE_PORT 9443 is used by GooseRelayVPN."
 fi
 CFG=fly.deploy.toml
 trap 'rm -f "$CFG"' EXIT
@@ -272,34 +153,18 @@ service() {  # <protocol> <public port> <internal port> [handlers]
     [ -z "${4:-}" ] || printf '    handlers = %s\n' "$4"
 }
 panel_port=${PANEL_PORT:-7777}
-if [ "$SG" = yes ]; then
-    case "$panel_port" in 53|80|443) die "PANEL_PORT $panel_port is used by SlipGate." ;; esac
-fi
-# With SlipGate the panel's public address is port 8443; otherwise it is the panel's own port.
 PANEL_PUBLIC=$panel_port
-[ "$SG" != yes ] || PANEL_PUBLIC=8443
 service tcp "$PANEL_PUBLIC" "$panel_port" '["tls", "http"]' >>"$CFG"
-if [ "$SG" = yes ]; then
-    { service udp 53 53; service tcp 443 8444; service tcp 80 8081; } >>"$CFG"
-fi
-# GooseRelayVPN: Fly does the TLS, so Code.gs posts to https://<app>.fly.dev:9443/tunnel
-[ "$GR" != yes ] || service tcp 9443 9443 '["tls", "http"]' >>"$CFG"
 # The ports Cloudflare proxies (plain HTTP, then HTTPS), for Xray inbounds. No handlers: the bytes
 # reach Xray as they are.
 CDN_OPEN=""
 for p in 80 8080 8880 2052 2082 2086 2095 443 2053 2083 2087 2096 8443; do
     [ "$p" != "$PANEL_PUBLIC" ] || continue
-    if [ "$SG" = yes ] && { [ "$p" = 80 ] || [ "$p" = 443 ]; }; then continue; fi
     # the 3x-ui panel listens on 2053, with admin/admin until you change it: never publish it
-    if [ "$p" = 2053 ] && [ "$panel" != rebecca ]; then continue; fi
+    if [ "$p" = 2053 ]; then continue; fi
     service tcp "$p" "$p" >>"$CFG"
     CDN_OPEN="$CDN_OPEN $p"
 done
-if [ "$PUBLIC" = yes ]; then
-    service tcp "$NODE_PORT" "$NODE_PORT" >>"$CFG"
-    args+=(--env REBECCA_NODE_PUBLIC=true)
-fi
-
 # --- addresses ---
 ips=$("$FLY" ips list --app "$APP" --json)
 has_ip() {  # <type>...
@@ -307,11 +172,6 @@ has_ip() {  # <type>...
 have={str({k.lower(): v for k, v in i.items()}.get("type", "")).lower() for i in json.loads(sys.argv[1]) or []}
 sys.exit(0 if have & set(sys.argv[2:]) else 1)' "$ips" "$@"
 }
-if { [ "$PUBLIC" = yes ] || [ "$SG" = yes ]; } && ! has_ip v4; then
-    say "Allocating a dedicated IPv4 (billed monthly) ..."
-    "$FLY" ips allocate-v4 --app "$APP" --yes
-    ips=$("$FLY" ips list --app "$APP" --json)
-fi
 # Cloudflare reaches the ports on the app's IPv6 (free); the panel also needs an IPv4 (shared: free).
 has_ip v6 || "$FLY" ips allocate-v6 --app "$APP" || say "NOTE: no IPv6 was allocated. Run: fly ips allocate-v6 -a $APP"
 has_ip v4 shared_v4 || "$FLY" ips allocate-v4 --shared --app "$APP" || say "NOTE: no IPv4 was allocated. Run: fly ips allocate-v4 --shared -a $APP"
@@ -336,46 +196,12 @@ else
     say "NOTE: python3 not found, could not count machines. Check: fly machine list -a $APP (it must show ONE)."
 fi
 
-# XRAY_PANEL not given: a value set by an earlier deploy is still on the app. Only the names of
-# secrets can be read back, not their values.
-names=$("$FLY" secrets list --app "$APP" 2>/dev/null || true)
-if [ -z "$panel" ]; then
-    if grep -qw XRAY_PANEL <<<"$names"; then panel=earlier; else panel=sanaei; fi
-fi
 say ""
 say "Done."
 say "  BackPack panel : https://$APP.fly.dev:$PANEL_PUBLIC/<path>/"
 say "  CDN ports      :$CDN_OPEN"
 say "  Cloudflare     : add a proxied AAAA record with this app's IPv6 (fly ips list -a $APP)."
-if [ "$panel" = rebecca ]; then
-    say "  Rebecca node   : no panel here. On the Iran server forward e.g. 127.0.0.1:62060=127.0.0.1:62050 in the tunnel,"
-    say "                   then add the node in your Rebecca panel with address 127.0.0.1 and control port 62060."
-    if [ -z "${REBECCA_NODE_BUNDLE:-}" ] && ! grep -qw REBECCA_NODE_BUNDLE <<<"$names"; then
-        say "  NOTE: REBECCA_NODE_BUNDLE is not set on the app. Unless the volume already holds a bundle, the node does not start."
-    fi
-else
-    say "  3x-ui panel    : not public. Run  fly proxy 2053:2053 -a $APP  and open http://localhost:2053/"
-    [ "$panel" != sanaei ] || say "                   (first login: admin / admin - change it at once)"
-fi
-if [ "$PUBLIC" = yes ]; then
-    say "  Node port      : public, $NODE_PORT on the app's dedicated IPv4 (fly ips list -a $APP)"
-fi
-if [ "$SG" = yes ]; then
-    ip=$("$FLY" ips list --app "$APP" --json | python3 -c 'import json,sys
-for i in json.load(sys.stdin) or []:
-    d={k.lower(): v for k, v in i.items()}
-    if str(d.get("type","")).lower()=="v4":
-        print(d.get("address","")); break')
-    dom=${SLIPGATE_DOMAIN:-<your SlipGate domain>}
-    say "  SlipGate DNS records:   A ns.$dom -> $ip   |   A ${SLIPGATE_NAIVE_DOMAIN:-$dom} -> $ip"
-    say "                          NS t ts s ss v vs r rs .$dom -> ns.$dom"
-    say "                          NS ${MASTERDNS_DOMAIN:-m.$dom} -> ns.$dom   (MasterDnsVPN; client file: masterdns-info)"
-    say "  SlipGate client configs: fly logs -a $APP  (lines after '[slipgate] Client configs'),"
-    say "                          or all at once: fly ssh console -a $APP -C slipgate-links"
-fi
-if [ "$GR" = yes ]; then
-    say "  GooseRelayVPN  : https://$APP.fly.dev:9443/tunnel   (key: the '[goose]' lines of fly logs -a $APP)"
-    say "                   Code.gs: https://github.com/kianmhz/GooseRelayVPN/blob/v1.7.1/apps_script/Code.gs (put the address above in RELAY_URLS)"
-fi
+say "  3x-ui panel    : not public. Run  fly proxy 2053:2053 -a $APP  and open http://localhost:2053/"
+say "                   (first login: admin / admin - change it at once)"
 say "  Panel path     : in the logs, the line '[panel] web panel on port ... under /<path>/'"
 say "  Logs           : fly logs -a $APP"
